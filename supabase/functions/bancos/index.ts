@@ -1,6 +1,6 @@
 // Busca saldo e compras no Pluggy. Só leitura no banco, e só pra quem está liberado e entrou com o código.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { conta, mov, porMes, ruim, UUID } from "./trata.js";
+import { conta, dono, mov, porMes, ruim, UUID } from "./trata.js";
 const API = "https://api.pluggy.ai";
 const H = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS", "Content-Type": "application/json", "Cache-Control": "no-store" };
 const diz = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: H });
@@ -50,6 +50,7 @@ Deno.serve(async (req) => {
         if (ruim(item)) throw new Erro("reconectar");
         const cs = (await pede("/accounts?itemId=" + id, chave)).results || [], pronto: typeof grava = [], fora: typeof tira = [];
         if (!cs.length) throw new Erro("vazio");
+        const d = dono(cs, item);
         for (const c of cs) {
           if (!UUID.test(c.id)) continue;
           const cr = c.type === "CREDIT", l = [];
@@ -59,7 +60,7 @@ Deno.serve(async (req) => {
             for (const t of r.results || []) { const x = mov(t, cr); if (x) l.push(x); }
             q = r.next ? (String(r.next).startsWith("?") ? String(r.next) : `?accountId=${c.id}&after=${encodeURIComponent(r.next)}`) : "";
           }
-          pronto.push({ lista: "bancos", id: c.id, dados: conta(c, item) });
+          pronto.push({ lista: "bancos", id: c.id, dados: conta(c, item, d) });
           const M = porMes(l);
           for (const m in M) pronto.push({ lista: "extrato", id: c.id + "_" + m, dados: { c: c.id, m, l: M[m] } });
           for (const x of E!) if (x.dados.c === c.id && x.dados.m >= ini.slice(0, 7) && !M[x.dados.m]) fora.push({ lista: "extrato", id: x.id });
