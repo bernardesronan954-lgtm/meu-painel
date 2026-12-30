@@ -54,3 +54,21 @@ drop policy if exists "imagens do dono" on storage.objects;
 create policy "imagens do dono" on storage.objects for all to authenticated
   using (bucket_id = 'imagens' and (storage.foldername(name))[1] = (select auth.uid())::text)
   with check (bucket_id = 'imagens' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+-- 5) Código no login: quem ativou só lê e grava depois de confirmar o código.
+create schema if not exists privado;
+revoke all on schema privado from public, anon;
+grant usage on schema privado to authenticated;
+create or replace function privado.nivel_ok() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce(auth.jwt()->>'aal','aal1') = 'aal2'
+      or not exists (select 1 from auth.mfa_factors f where f.user_id = auth.uid() and f.status = 'verified');
+$$;
+revoke all on function privado.nivel_ok() from public, anon;
+grant execute on function privado.nivel_ok() to authenticated;
+drop policy if exists "com codigo quando ativado" on public.itens;
+create policy "com codigo quando ativado" on public.itens as restrictive for all to authenticated
+  using ((select privado.nivel_ok())) with check ((select privado.nivel_ok()));
+drop policy if exists "com codigo quando ativado" on storage.objects;
+create policy "com codigo quando ativado" on storage.objects as restrictive for all to authenticated
+  using ((select privado.nivel_ok())) with check ((select privado.nivel_ok()));
