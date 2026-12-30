@@ -72,3 +72,11 @@ create policy "com codigo quando ativado" on public.itens as restrictive for all
 drop policy if exists "com codigo quando ativado" on storage.objects;
 create policy "com codigo quando ativado" on storage.objects as restrictive for all to authenticated
   using ((select privado.nivel_ok())) with check ((select privado.nivel_ok()));
+
+-- 6) Quem pode ligar bancos. Cada pessoa só enxerga a própria linha.
+alter table public.convidados add column if not exists bancos boolean not null default false;
+revoke all on public.convidados from anon, authenticated;
+grant select on public.convidados to authenticated;
+drop policy if exists "ve so a propria linha" on public.convidados;
+create policy "ve so a propria linha" on public.convidados for select to authenticated
+  using (lower(email) = lower((select auth.jwt()->>'email')));

@@ -38,8 +38,10 @@ async function envia(md,d){if(md==='codigo'){const e=await confere(d.cod);if(e)r
  if(r.error)return{erro:ERR(r.error)};if(md==='esqueci')return{modo:'entrar',msg:'Se este e-mail tiver conta, o link chega em alguns minutos.'};if(md==='criar'&&!r.data.session)return{modo:'entrar',msg:'Conta criada. Confirme pelo link no seu e-mail e entre.'};
  if(md==='entrar'&&await faltaCod())return{modo:'codigo'};rec=false;if(md==='nova')history.replaceState(null,'',location.pathname);const u=md==='nova'?(await sb.auth.getUser()).data.user:r.data.user;return{ok:1,nome:u.user_metadata?.nome||'',depois:()=>entra(u)}}
 function tela(md){document.body.classList.add('fora');$('login').innerHTML='';LGN.on({email:1,md,min:8,lembra:ls.get(localStorage,MK)!=='0',trocar:async()=>{await sb.auth.signOut({scope:'local'}).catch(()=>{});location.reload()},envia:async(m,d)=>{try{return await envia(m,d)}catch(x){return{erro:ERR(x)}}}})}
-function entra(u){if(eu)return;eu=u;vesMfa();segue()}
-window.SITE={get nome(){return eu?.user_metadata?.nome||eu?.email?.split('@')[0]||''},get email(){return eu?.email||''},
+// quem tem bancos liberados, e a busca que roda no servidor
+async function vesBancos(){try{const{data}=await sb.from('convidados').select('bancos').limit(1),v=data?.[0]?.bancos===true?'1':'';if(!data)return;const a=ler('bcs')||'';grava('bcs',v);if(a!==v&&aberto)draw();const espera=()=>okDb&&aberto?bxAbre():setTimeout(espera,1500);if(v)espera()}catch{}}
+function entra(u){if(eu)return;eu=u;vesMfa();vesBancos();segue()}
+window.SITE={recarrega,async bancos(){const{data,error}=await sb.functions.invoke('bancos',{method:'POST',body:{}});if(!error)return data;try{return await error.context.json()}catch{return{erro:'geral'}}},get nome(){return eu?.user_metadata?.nome||eu?.email?.split('@')[0]||''},get email(){return eu?.email||''},
  abre(f){segue=f;if(falta){tiraSpl();document.body.classList.add('fora');$('login').innerHTML='<p>Falta preencher o config.js com o endereço e a chave pública do Supabase.</p>';return}
   sb.auth.onAuthStateChange((ev,s)=>{if(ev==='PASSWORD_RECOVERY'){rec=true;eu=null;setTimeout(async()=>tela(await faltaCod()?'codigo':'nova'))}else if(eu&&(ev==='SIGNED_OUT'||s?.user&&s.user.id!==eu.id))location.reload()});
   sb.auth.getSession().then(({data})=>setTimeout(async()=>{if(rec)return;if(!data.session)return tela('entrar');if(await faltaCod())return tela('codigo');entra(data.session.user)},60),()=>tela('entrar'))},
