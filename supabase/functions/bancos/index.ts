@@ -1,6 +1,6 @@
 // Busca saldo e compras no Pluggy. Só leitura no banco, e só pra quem está liberado e entrou com o código.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { conta, dono, mov, porMes, ruim, UUID } from "./trata.js";
+import { conta, dono, fatura, mov, porMes, ruim, separado, UUID } from "./trata.js";
 const API = "https://api.pluggy.ai";
 const H = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS", "Content-Type": "application/json", "Cache-Control": "no-store" };
 const diz = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: H });
@@ -51,6 +51,10 @@ Deno.serve(async (req) => {
         const cs = (await pede("/accounts?itemId=" + id, chave)).results || [], pronto: typeof grava = [], fora: typeof tira = [];
         if (!cs.length) throw new Erro("vazio");
         const d = dono(cs, item);
+        // faturas e dinheiro separado são extras: se o banco não mandar, o resto continua
+        const extra = async (cam: string) => { try { return (await pede(cam, chave)).results || []; } catch { return null; } };
+        const inv = await extra("/investments?itemId=" + id), sep = inv && inv.length ? separado(inv) : null;
+        let posto = false;
         for (const c of cs) {
           if (!UUID.test(c.id)) continue;
           const cr = c.type === "CREDIT", l = [];
@@ -60,7 +64,10 @@ Deno.serve(async (req) => {
             for (const t of r.results || []) { const x = mov(t, cr); if (x) l.push(x); }
             q = r.next ? (String(r.next).startsWith("?") ? String(r.next) : `?accountId=${c.id}&after=${encodeURIComponent(r.next)}`) : "";
           }
-          pronto.push({ lista: "bancos", id: c.id, dados: conta(c, item, d) });
+          const fats = cr ? await extra("/bills?accountId=" + c.id) : null, dados: Record<string, unknown> = conta(c, item, d);
+          if (fats) dados.fats = fats.map(fatura).filter(Boolean).sort((a: { v: string }, b: { v: string }) => (a.v < b.v ? 1 : -1)).slice(0, 14);
+          if (!cr && !posto && sep !== null) { dados.sep = sep; posto = true; }
+          pronto.push({ lista: "bancos", id: c.id, dados });
           const M = porMes(l);
           for (const m in M) pronto.push({ lista: "extrato", id: c.id + "_" + m, dados: { c: c.id, m, l: M[m] } });
           for (const x of E!) if (x.dados.c === c.id && x.dados.m >= ini.slice(0, 7) && !M[x.dados.m]) fora.push({ lista: "extrato", id: x.id });
@@ -78,7 +85,7 @@ Deno.serve(async (req) => {
     if (!falhas.length) for (const b of B!) if (!vivas.has(b.id)) { tira.push({ lista: "bancos", id: b.id }); for (const x of E!) if (x.dados.c === b.id) tira.push({ lista: "extrato", id: x.id }); }
     const velho = new Map([...B!.map((x) => ["bancos/" + x.id, x.dados] as const), ...E!.map((x) => ["extrato/" + x.id, x.dados] as const)]);
     const em = new Date().toISOString(), linhas = grava.filter((x) => mudou(velho.get(x.lista + "/" + x.id), x.dados)).map((x) => ({ user_id: uid, ...x, em }));
-    linhas.push({ user_id: uid, lista: "config", id: "extst", dados: { em, falhas }, em });
+    linhas.push({ user_id: uid, lista: "config", id: "extst", dados: { em, falhas, v: 2 }, em });
     for (let i = 0; i < linhas.length; i += 50) { const { error } = await sb.from("itens").upsert(linhas.slice(i, i + 50)); if (error) throw error; }
     for (const l of ["bancos", "extrato"]) { const x = tira.filter((t) => t.lista === l).map((t) => t.id); if (x.length) { const { error } = await sb.from("itens").delete().eq("user_id", uid).eq("lista", l).in("id", x); if (error) throw error; } }
     return diz({ ok: true, falhas });

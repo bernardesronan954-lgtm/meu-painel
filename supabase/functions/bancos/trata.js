@@ -15,5 +15,9 @@ export function conta(a,item,d=dono([a],item)){const cr=a.type==='CREDIT',c=a.cr
 export function mov(t,cr){const d=dia(t.date);const bruto=cent(t.currencyCode&&t.currencyCode!=='BRL'&&t.amountInAccountCurrency!=null?t.amountInAccountCurrency:t.amount);if(!d||bruto===null||!t.id)return null;
  // cartão: valor positivo é compra. conta: quem manda é o tipo
  const sai=cr?bruto>0:t.type==='DEBIT',m=t.creditCardMetadata||{},x={i:String(t.id),d,t:txt(t.description||t.descriptionRaw)||'Sem descrição',v:Math.abs(bruto),s:sai?1:0};
- const nome=txt(t.merchant?.name||(sai?t.paymentData?.receiver?.name:t.paymentData?.payer?.name),60);if(nome)x.n=nome;if(t.category)x.c=txt(t.category,50);if(m.payeeMCC)x.m=+m.payeeMCC||0;if(m.totalInstallments>1)x.p=`${+m.installmentNumber||1}/${+m.totalInstallments}`;if(t.status==='PENDING')x.f=1;if(t.operationType)x.o=txt(t.operationType,40);return x}
+ const nome=txt(t.merchant?.name||(sai?t.paymentData?.receiver?.name:t.paymentData?.payer?.name),60);if(nome)x.n=nome;if(t.category)x.c=txt(t.category,50);if(m.payeeMCC)x.m=+m.payeeMCC||0;if(m.totalInstallments>1)x.p=`${+m.installmentNumber||1}/${+m.totalInstallments}`;if(t.status==='PENDING')x.f=1;if(m.billId)x.b=String(m.billId).slice(0,36);if(/^\d{4}-\d\d/.test(m.billForecastDate||''))x.bf=m.billForecastDate.slice(0,7);if(t.operationType)x.o=txt(t.operationType,40);return x}
 export function porMes(l){const M={};for(const x of l)(M[x.d.slice(0,7)]??=[]).push(x);for(const k in M)M[k].sort((a,b)=>a.d<b.d?1:a.d>b.d?-1:a.i<b.i?-1:1);return M}
+// faturas que o banco já fechou
+export const fatura=b=>{const v=dia(b.dueDate);return v&&b.id?{id:String(b.id),v,fe:dia(b.billClosingDate)||'',t:cent(b.totalAmount)??0,pg:(b.payments||[]).reduce((a,x)=>a+(cent(x.amount)||0),0)}:null};
+// dinheiro separado (caixinhas): renda fixa e fundos ainda ativos. Ações e previdência ficam de fora
+export const separado=l=>l.filter(x=>['FIXED_INCOME','MUTUAL_FUND'].includes(x.type)&&x.status!=='TOTAL_WITHDRAWAL').reduce((a,x)=>a+Math.max(0,cent(x.balance)||0),0);
