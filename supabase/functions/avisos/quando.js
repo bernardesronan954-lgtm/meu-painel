@@ -1,0 +1,22 @@
+// Decide o que lembrar agora. Mesmas contas da Rotina do painel.
+export const PADRAO={tar:1,ant:0,ins:1,hab:1,tre:1,treH:'18:00',man:1,manH:'08:00',pen:1,penH:'13:00',noi:1,noiH:'21:00'};
+const ehH=h=>/^([01]\d|2[0-3]):[0-5]\d$/.test(h||''),mi=h=>+h.slice(0,2)*60+ +h.slice(3,5),cu=(s,n=90)=>{s=String(s??'').replace(/\s+/g,' ').trim();return s.length>n?s.slice(0,n-1)+'…':s};
+const junta=l=>l.length<2?l.join(''):l.slice(0,-1).join(', ')+' e '+l.at(-1),qt=(n,a,b)=>`${n} ${n===1?a:b}`;
+export function agoraBR(t=Date.now()){const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(t)).map(x=>[x.type,x.value]));return{d:`${p.year}-${p.month}-${p.day}`,h:`${p.hour}:${p.minute}`}}
+export function dia(itens,d){const L=l=>itens.filter(x=>x.l===l).map(x=>({...x.d,id:x.id})),ds=new Date(d+'T12:00:00Z').getUTCDay(),F=Object.fromEntries(itens.filter(x=>x.l==='feitos').map(x=>[x.id,x.d])),est=id=>F[id+'_'+d.slice(0,7)]?.d?.[d.slice(8)]||0,vivo=x=>!x.arq||d<x.arq;
+ const T=L('tarefas').filter(t=>vivo(t)&&(t.data?t.data===d||t.feita===d||t.data<d&&!t.feita:(t.dias||[]).includes(ds)&&est(t.id)!==3&&(d>=t.ini||est(t.id)===1))).map(t=>({...t,nome:t.titulo,ok:t.data?!!t.feita:est(t.id)===1,pu:!t.data&&est(t.id)===2})).filter(t=>!t.pu);
+ const H=L('habitos').filter(h=>vivo(h)&&((h.dias||[]).includes(ds)&&d>=h.ini||est(h.id)===1)&&est(h.id)!==2).map(h=>({...h,ok:est(h.id)===1}));
+ const f=L('fichas').find(f=>(f.dias||[]).includes(ds)),S=L('sessoes').filter(x=>x.data===d);
+ const P=L('lembretes').filter(x=>!x.feito&&!x.arq).sort((a,b)=>(b.topo?1:0)-(a.topo?1:0)||(['a','m','b'].indexOf(a.pr)+1||9)-(['a','m','b'].indexOf(b.pr)+1||9)||(b.criado||0)-(a.criado||0));
+ const tr=f?{nome:f.nome,n:(f.ex||[]).length,ok:S.some(x=>x.fim),indo:S.length>0}:null;return{T,H,P,tr,n:T.length+H.length+(tr?1:0),ok:T.filter(x=>x.ok).length+H.filter(x=>x.ok).length+(tr?.ok?1:0)}}
+export function devidos(itens,{d,h}){const c={...PADRAO,...itens.find(x=>x.l==='config'&&x.id==='avisos')?.d},nome=String(itens.find(x=>x.l==='config'&&x.id==='login')?.d?.nome||'').trim().split(' ')[0],q=dia(itens,d),out=[],ag=mi(h);
+ // 5 minutos de folga, pra um atraso do relógio não perder o aviso
+ const hora=(m,f=5)=>m>=0&&ag>=m&&ag<m+f,poe=(chave,titulo,corpo,url)=>out.push({chave,titulo:cu(titulo,80),corpo:cu(corpo,180),url});
+ const item=(x,k)=>{if(x.ok||!ehH(x.hora)||x.data&&x.data<d)return;const m=mi(x.hora),a=Math.max(0,m-(+c.ant||0));if(hora(a))poe(`${k}:${x.id}:${d}:${x.hora}`,x.nome,a<m?`Começa às ${x.hora}.`:'Está na hora.','/#hoje');if(c.ins&&hora(m+30))poe(`${k}2:${x.id}:${d}:${x.hora}`,`Ainda falta: ${cu(x.nome,60)}`,`Era pra ${x.hora}. Faz agora e marca no painel.`,'/#hoje')};
+ if(c.tar)q.T.forEach(x=>item(x,'t'));if(c.hab)q.H.forEach(x=>item(x,'h'));
+ for(const x of q.P)if(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(x.av||'')&&x.av.slice(0,10)===d&&hora(mi(x.av.slice(11)),720))poe(`l:${x.id}:${x.av}`,x.texto,'Você pediu pra lembrar disso agora.','/#hoje');
+ if(c.tre&&q.tr&&!q.tr.ok&&ehH(c.treH)){const m=mi(c.treH);if(hora(m)&&!q.tr.indo)poe('tr:'+d,`Treino de hoje: ${q.tr.nome}`,q.tr.n?`${qt(q.tr.n,'exercício','exercícios')} te esperando.`:'Bora treinar.','/#treinos');if(c.ins&&hora(m+60)&&!q.tr.indo)poe('tr2:'+d,`O treino de ${q.tr.nome} ainda não saiu`,'Nem que seja curto, vai lá.','/#treinos')}
+ if(c.man&&ehH(c.manH)&&hora(mi(c.manH))){const t=q.T.filter(x=>!x.ok).length,b=q.H.filter(x=>!x.ok).length,p=[];if(t)p.push(qt(t,'tarefa','tarefas'));if(b)p.push(qt(b,'hábito','hábitos'));if(q.tr&&!q.tr.ok)p.push('treino de '+q.tr.nome);if(p.length||q.P.length)poe('man:'+d,nome?`Bom dia, ${nome}`:'Bom dia',`${p.length?`Hoje tem ${junta(p)}.`:''}${q.P.length?` ${qt(q.P.length,'pendência','pendências')} em aberto.`:''}`.trim(),'/#inicio')}
+ if(c.pen&&ehH(c.penH)&&hora(mi(c.penH))&&q.P.length)poe('pen:'+d,`${qt(q.P.length,'pendência','pendências')} em aberto`,`${q.P.length>3?'Comece por ':''}${junta(q.P.slice(0,3).map(x=>cu(x.texto,45)))}.`,'/#hoje');
+ if(c.noi&&ehH(c.noiH)&&hora(mi(c.noiH))&&q.n){const f=[...q.T,...q.H].filter(x=>!x.ok).map(x=>cu(x.nome,35));if(q.tr&&!q.tr.ok)f.push('treino de '+q.tr.nome);if(f.length)poe('noi:'+d,`${f.length===1?'Falta':'Faltam'} ${f.length} de ${q.n} hoje`,`${junta(f.length>4?[...f.slice(0,3),`mais ${f.length-3}`]:f)}. Ainda dá tempo.`,'/#inicio');else poe('noi:'+d,'Dia completo',`${q.ok} de ${q.n} feitos. Mandou bem.`,'/#inicio')}
+ return out}

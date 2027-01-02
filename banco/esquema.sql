@@ -80,3 +80,78 @@ grant select on public.convidados to authenticated;
 drop policy if exists "ve so a propria linha" on public.convidados;
 create policy "ve so a propria linha" on public.convidados for select to authenticated
   using (lower(email) = lower((select auth.jwt()->>'email')));
+
+-- lembretes no celular
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
+
+-- aparelhos que recebem lembrete: cada pessoa só enxerga os próprios
+create table public.aparelhos (
+  endpoint text primary key check (length(endpoint) < 1000 and endpoint ~ '^https://'),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  p256dh text not null check (length(p256dh) < 200),
+  auth text not null check (length(auth) < 100),
+  nome text not null default '' check (length(nome) < 60),
+  em timestamptz not null default now()
+);
+create index on public.aparelhos(user_id);
+alter table public.aparelhos enable row level security;
+revoke all on public.aparelhos from anon, authenticated;
+grant select, delete on public.aparelhos to authenticated;
+create policy "so o dono" on public.aparelhos for all to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+create policy "com codigo quando ativado" on public.aparelhos as restrictive for all to authenticated using ((select privado.nivel_ok())) with check ((select privado.nivel_ok()));
+
+-- liga o aparelho pra quem está usando agora (se era de outra conta, passa pra esta)
+create or replace function public.aparelho_liga(p_endpoint text, p_p256dh text, p_auth text, p_nome text) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null or not privado.nivel_ok() then raise exception 'sem acesso' using errcode = '42501'; end if;
+  if (select count(*) from public.aparelhos where user_id = auth.uid() and endpoint <> p_endpoint) >= 8 then
+    delete from public.aparelhos where endpoint = (select endpoint from public.aparelhos where user_id = auth.uid() order by em limit 1);
+  end if;
+  insert into public.aparelhos(endpoint, user_id, p256dh, auth, nome, em) values (p_endpoint, auth.uid(), p_p256dh, p_auth, left(coalesce(p_nome,''),50), now())
+  on conflict (endpoint) do update set user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, nome = excluded.nome, em = now();
+end $$;
+revoke all on function public.aparelho_liga(text,text,text,text) from public, anon;
+grant execute on function public.aparelho_liga(text,text,text,text) to authenticated;
+
+-- chaves e controle: ninguém de fora lê
+create table privado.avisos_chave (id int primary key default 1 check (id = 1), pub text, priv jsonb, segredo text not null default encode(extensions.gen_random_bytes(32),'hex'));
+insert into privado.avisos_chave(id) values (1);
+create table privado.avisos_ja (user_id uuid not null references auth.users(id) on delete cascade, chave text not null, em timestamptz not null default now(), primary key (user_id, chave));
+alter table privado.avisos_chave enable row level security;
+alter table privado.avisos_ja enable row level security;
+
+-- só o servidor chama as de baixo
+create or replace function public.avisos_chave() returns jsonb language sql security definer set search_path = '' as
+$$ select jsonb_build_object('pub',pub,'priv',priv,'segredo',segredo) from privado.avisos_chave where id = 1 $$;
+create or replace function public.avisos_chave_guarda(p_pub text, p_priv jsonb) returns jsonb language plpgsql security definer set search_path = '' as
+$$ begin update privado.avisos_chave set pub = p_pub, priv = p_priv where id = 1 and pub is null; return public.avisos_chave(); end $$;
+-- só rotina: nada de finanças sai daqui
+create or replace function public.avisos_pega(p_dia date, p_user uuid default null) returns jsonb language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(jsonb_build_object('user', u.user_id,
+    'aparelhos', (select jsonb_agg(jsonb_build_object('endpoint',a.endpoint,'p256dh',a.p256dh,'auth',a.auth)) from public.aparelhos a where a.user_id = u.user_id),
+    'itens', (select coalesce(jsonb_agg(jsonb_build_object('l',i.lista,'id',i.id,'d',i.dados)),'[]'::jsonb) from public.itens i where i.user_id = u.user_id and (
+        i.lista in ('tarefas','habitos','lembretes','fichas')
+        or (i.lista = 'feitos' and i.dados->>'m' = to_char(p_dia,'YYYY-MM'))
+        or (i.lista = 'sessoes' and i.dados->>'data' = to_char(p_dia,'YYYY-MM-DD'))
+        or (i.lista = 'config' and i.id in ('avisos','login')))))), '[]'::jsonb)
+  from (select distinct user_id from public.aparelhos where p_user is null or user_id = p_user) u $$;
+create or replace function public.avisos_marca(p_user uuid, p_chaves text[]) returns setof text language sql security definer set search_path = '' as
+$$ insert into privado.avisos_ja(user_id,chave) select p_user, unnest(p_chaves) on conflict do nothing returning chave $$;
+create or replace function public.avisos_tira(p_endpoint text) returns void language sql security definer set search_path = '' as
+$$ delete from public.aparelhos where endpoint = p_endpoint $$;
+revoke all on function public.avisos_chave(), public.avisos_chave_guarda(text,jsonb), public.avisos_pega(date,uuid), public.avisos_marca(uuid,text[]), public.avisos_tira(text) from public, anon, authenticated;
+grant execute on function public.avisos_chave(), public.avisos_chave_guarda(text,jsonb), public.avisos_pega(date,uuid), public.avisos_marca(uuid,text[]), public.avisos_tira(text) to service_role;
+
+-- relógio: a cada minuto, se tiver aparelho ligado
+create or replace function privado.avisos_tique() returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if exists (select 1 from public.aparelhos) then
+    perform net.http_post(url := 'https://ncqwyitzhtjuywwobmoh.supabase.co/functions/v1/avisos', body := '{}'::jsonb,
+      headers := jsonb_build_object('Content-Type','application/json','x-segredo',(select segredo from privado.avisos_chave where id = 1)), timeout_milliseconds := 20000);
+  end if;
+end $$;
+revoke all on function privado.avisos_tique() from public, anon, authenticated;
+select cron.schedule('avisos', '* * * * *', 'select privado.avisos_tique()');
+select cron.schedule('avisos-limpa', '17 6 * * *', $c$delete from privado.avisos_ja where em < now() - interval '10 days'; delete from cron.job_run_details where end_time < now() - interval '2 days'$c$);
